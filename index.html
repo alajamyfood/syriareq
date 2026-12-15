@@ -194,6 +194,12 @@ button[type="submit"] {
   margin-top: 8px;
   line-height: 1.45;
 }
+.items-hint {
+  font-size: 0.88rem;
+  color: #555;
+  margin-top: 4px;
+  line-height: 1.45;
+}
 #reviewModal {
   display:none;
   position:fixed;
@@ -306,6 +312,7 @@ button[type="submit"] {
     </div>
     <div class="form-group">
       <label>تفاصيل المنتجات المطلوبة</label>
+      <div class="items-hint">يمكنك كتابة الصنف يدوياً مع وزنه (مثال: حمص 300 غرام) وسيتعبّى الوزن تلقائياً</div>
       <table>
         <thead>
           <tr>
@@ -429,12 +436,13 @@ button[type="submit"] {
   <option value="2807 عبوة دبس رمان طبيعي العجمي 920غ">
   <option value="2809 ظرف دبس رمان 9غ MNZ">
   <option value="2901 مخلل خيار العجمي 200غ">
+  <option value="3001 باربكيو العجمي بيدون 5كغ">
 </datalist>
 <script>
 const productWeights = {
   "2101 حمص العجمي مغلف": "275 غرام",
   "2102 متبل العجمي مغلف": "250 غرام",
-  "2103 كريم ثوم العجمي مغلف": "250 غرام",
+  "2103 كريم ثوم العجمي مغلف": "300 غرام",
   "2104 عبوة حمص العجمي 450غ": "450 غرام",
   "2105 عبوة حمص العجمي 230غ": "230 غرام",
   "2106 عبوة متبل العجمي 230غ": "230 غرام",
@@ -509,20 +517,25 @@ const productWeights = {
   "2806 عبوة دبس رمان طبيعي العجمي 300غ": "300 غرام",
   "2807 عبوة دبس رمان طبيعي العجمي 920غ": "920 غرام",
   "2809 ظرف دبس رمان 9غ MNZ": "طرد 4800 غ",
-  "2901 مخلل خيار العجمي 200غ": "200 غرام"
+  "2901 مخلل خيار العجمي 200غ": "200 غرام",
+  "3001 باربكيو العجمي بيدون 5كغ": "5 كغ"
 };
 // هامش وزن التغليف (3%)
 const PACKAGING_MARGIN = 0.03;
 let rowCounter = 0;
+
 // ===================== معرّف الجهاز الثابت =====================
 function getDeviceId() {
-  let deviceId = localStorage.getItem("alajamy_orders_device_id");
+  const KEY = "alajamy_orders_device_id";
+  let deviceId = null;
+  try { deviceId = localStorage.getItem(KEY); } catch (e) {}
   if (!deviceId) {
     deviceId = "DEV-" + Date.now().toString(36) + "-" + Math.random().toString(36).substring(2, 10);
-    localStorage.setItem("alajamy_orders_device_id", deviceId);
+    try { localStorage.setItem(KEY, deviceId); } catch (e) {}
   }
   return deviceId;
 }
+
 function arabicToLatinDigits(str) {
   const map = {
     '٠':'0','١':'1','٢':'2','٣':'3','٤':'4',
@@ -532,6 +545,40 @@ function arabicToLatinDigits(str) {
   };
   return str.replace(/[٠-٩۰-۹]/g, d => map[d] || d);
 }
+
+// ===================== استخراج الوزن من اسم الصنف المكتوب يدوياً =====================
+// يلتقط: رقم + وحدة (غرام / غ / جرام / كغ / كيلو / kg ...) أو (نصف كيلو / ربع كيلو)
+const WEIGHT_IN_NAME_REGEX =
+  /(\d+(?:[.,]\d+)?)\s*(كيلوغرام|كيلو\s*غرام|كيلو|كغم|كجم|كلغ|كغ|kg|غرام|جرام|غم|جم|غ|gr|g)(?![a-z\u0621-\u064A])/i;
+
+function formatWeightFromGrams(grams) {
+  grams = Math.round(grams * 100) / 100;
+  if (grams >= 1000 && grams % 1000 === 0) {
+    return (grams / 1000) + ' كغ';
+  }
+  return grams + ' غرام';
+}
+
+function detectWeightFromName(text) {
+  if (!text) return '';
+  const t = arabicToLatinDigits(String(text)).toLowerCase().replace(/\s+/g, ' ');
+  if (/(نصف|نص)\s*كيلو/.test(t)) return '500 غرام';
+  if (/ربع\s*كيلو/.test(t)) return '250 غرام';
+  const m = t.match(WEIGHT_IN_NAME_REGEX);
+  if (!m) return '';
+  const num = parseFloat(m[1].replace(',', '.'));
+  if (isNaN(num) || num <= 0) return '';
+  const unit = m[2];
+  const isKg = /^(كيلو|كغ|كجم|كلغ|kg)/i.test(unit);
+  if (!isKg) {
+    // ظرف 9 غرام → يُحسب كطرد 4800 غ
+    if (num === 9 && /ظرف|ظروف/.test(t)) return 'طرد 4800 غ';
+    // ثوم 57 غرام → طرد 3500 غ
+    if (num === 57) return 'طرد 3500 غ';
+  }
+  return formatWeightFromGrams(isKg ? num * 1000 : num);
+}
+
 function extractQuantity(line) {
   const latin = arabicToLatinDigits(line);
   let cleaned = latin
@@ -548,6 +595,7 @@ function extractQuantity(line) {
   if (large.length > 0) return Math.max(...large);
   return Math.max(...nums);
 }
+
 function extractWeightInfo(line) {
   const latin = arabicToLatinDigits(line).toLowerCase().replace(/\s+/g, ' ');
   if (/9\s*كغ|سطل.*9|9كغ/.test(latin)) return { text: '9 كغ' };
@@ -588,6 +636,7 @@ function extractWeightInfo(line) {
   }
   return null;
 }
+
 function findBestProduct(line) {
   const clean = arabicToLatinDigits(line).toLowerCase().replace(/\s+/g, ' ').trim();
   const weightInfo = extractWeightInfo(clean);
@@ -615,9 +664,17 @@ function findBestProduct(line) {
   const hasPomegranate = /دبس|رمان|دبس رمان/.test(clean);
   const hasHalfMade = /نصف مصن|نصف مصنع|مريق|سميك|وسط/.test(clean);
   const hasPickle = /مخلل|خيار/.test(clean);
+  const hasBBQ = /باربكيو|باربيكيو|بربكيو|بار بي كيو|بي بي كيو|bbq|barbecue|barbeque/.test(clean);
 
   if (hasPickle) {
     return "2901 مخلل خيار العجمي 200غ";
+  }
+  // صلصة الباربكيو: الصنف المعتمد هو البيدون 5 كغ فقط
+  if (hasBBQ) {
+    if (/بيدون/.test(clean) || weight === 5 || !weightInfo) {
+      return "3001 باربكيو العجمي بيدون 5كغ";
+    }
+    return null; // وزن آخر → يُعامل كصنف يدوي ويأخذ وزنه من النص
   }
   if (hasTomato) {
     if (hasMNZ) {
@@ -740,14 +797,17 @@ function findBestProduct(line) {
     if (weight === 230 || /230/.test(clean)) return "2105 عبوة حمص العجمي 230غ";
     return "2101 حمص العجمي مغلف";
   }
+  // مطابقة نصية عامة (مع حماية من النص الفارغ بعد حذف الأرقام)
+  const stripped = clean.replace(/\d+/g, '').trim();
   for (const fullName of Object.keys(productWeights)) {
     const short = fullName.replace(/^\d+\s*/, '').toLowerCase();
-    if (clean.includes(short) || short.includes(clean.replace(/\d+/g, '').trim())) {
+    if (clean.includes(short) || (stripped.length >= 3 && short.includes(stripped))) {
       return fullName;
     }
   }
   return null;
 }
+
 function parseWhatsAppText(text) {
   const lines = text.split(/\n|\r/).map(l => l.trim()).filter(l => l.length > 1);
   const results = [];
@@ -767,14 +827,22 @@ function parseWhatsAppText(text) {
         .replace(/\s+/g, ' ')
         .trim();
       if (!name) name = line;
+      const detected = detectWeightFromName(line);
+      if (detected) {
+        // نُبقي الوزن ضمن اسم الصنف (مثل الإدخال اليدوي)
+        weight = detected;
+        name = name + ' ' + detected;
+      } else {
+        const weightInfo = extractWeightInfo(line);
+        if (weightInfo) weight = weightInfo.text;
+      }
       productName = name;
-      const weightInfo = extractWeightInfo(line);
-      if (weightInfo) weight = weightInfo.text;
     }
     results.push({ product: productName, quantity: qty, weight: weight });
   }
   return results;
 }
+
 function fillFromParsed(results) {
   if (results.length === 0) {
     alert('لم يتم التعرف على أي أصناف.\nتأكد من وجود كميات واضحة في النص.');
@@ -792,22 +860,25 @@ function fillFromParsed(results) {
     qtyInput.value = item.quantity;
     const id = prodInput.name.split('_')[1];
     if (item.weight) {
-      weightCell.innerHTML = getDefaultWeightSelect(id, item.weight);
+      setWeightSelect(weightCell, id, item.weight);
+      weightCell.dataset.auto = '1';
     } else {
-      weightCell.innerHTML = `<input type="text" name="weight_${id}" placeholder="اكتب الوزن" required>`;
+      setWeightText(weightCell, id);
     }
   });
   updateTotalWeight();
   alert(`تم تعبئة ${results.length} صنف بنجاح ✅\nراجع الكميات والأوزان قبل الإرسال.`);
 }
+
 function isDuplicate(v, c) {
   return [...document.querySelectorAll('[name^="product_"]')]
     .filter(i => i !== c && i.value.trim() !== "")
     .some(i => i.value.trim() === v);
 }
+
 function parseWeightToKg(weightStr) {
   if (!weightStr) return 0;
-  const s = weightStr.trim().toLowerCase().replace(/,/g, '.');
+  const s = arabicToLatinDigits(weightStr.trim().toLowerCase()).replace(/,/g, '.');
   // طرد XXXX غ → يستخرج الرقم الحقيقي
   if (s.includes('طرد')) {
     const match = s.match(/[\d.]+/);
@@ -820,6 +891,7 @@ function parseWeightToKg(weightStr) {
   if (s.includes('غرام') || s.includes('غ')) return isNaN(num) ? 0 : num / 1000;
   return isNaN(num) ? 0 : num;
 }
+
 function updateTotalWeight() {
   let totalKg = 0;
   document.querySelectorAll('#itemsBody tr').forEach(row => {
@@ -840,6 +912,7 @@ function updateTotalWeight() {
     statusEl.style.color = '#1e7a32';
   }
 }
+
 function getDefaultWeightSelect(id, selectedValue = '') {
   const options = [
     'طرد 4800 غ', 'طرد 3500 غ', '60 غرام', '90 غرام', '100 غرام', '200 غرام', '220 غرام', '225 غرام',
@@ -859,12 +932,50 @@ function getDefaultWeightSelect(id, selectedValue = '') {
   html += `</select>`;
   return html;
 }
+
+function setWeightSelect(weightCell, id, value) {
+  weightCell.innerHTML = getDefaultWeightSelect(id, value || '');
+}
+
+function setWeightText(weightCell, id) {
+  weightCell.innerHTML = `<input type="text" name="weight_${id}" placeholder="اكتب الوزن (مثال: 400 غرام)" required>`;
+}
+
+// تعبئة الوزن تلقائياً حسب الصنف:
+// 1) صنف معروف من القائمة → وزنه المعتمد
+// 2) صنف مكتوب يدوياً وفيه وزن (حمص 300 غرام) → يُستخرج الوزن من الاسم
+// 3) لا يوجد وزن في الاسم → يبقى الحقل فارغاً وإلزامياً
+// إذا اختار المستخدم الوزن بنفسه يدوياً لا نغيّره أثناء كتابة اسم الصنف
+function applyWeightForProduct(id, weightCell, val) {
+  const known = productWeights[val];
+  if (known) {
+    weightCell.dataset.manual = '';
+    weightCell.dataset.auto = '1';
+    setWeightSelect(weightCell, id, known);
+    return;
+  }
+  if (weightCell.dataset.manual === '1') return;
+  const detected = detectWeightFromName(val);
+  if (detected) {
+    weightCell.dataset.auto = '1';
+    setWeightSelect(weightCell, id, detected);
+    return;
+  }
+  // لا يوجد وزن في الاسم
+  const el = weightCell.querySelector('[name^="weight_"]');
+  if (!el || el.tagName === 'SELECT') {
+    weightCell.dataset.auto = '';
+    setWeightText(weightCell, id);
+  }
+  // إن كان حقل نص موجود أصلاً نتركه كما هو حتى لا نمسح ما كتبه المستخدم
+}
+
 function addRow() {
   const id = rowCounter++;
   const tr = document.createElement('tr');
   tr.innerHTML = `
     <td>
-      <input list="product-list" name="product_${id}" placeholder="اختر أو اكتب اسم المنتج" required>
+      <input list="product-list" name="product_${id}" placeholder="اختر أو اكتب (مثال: حمص 300 غرام)" required>
     </td>
     <td>
       <input type="number" name="quantity_${id}" min="0.5" step="any" placeholder="الكمية" required>
@@ -881,31 +992,41 @@ function addRow() {
   const qtyInput = tr.querySelector(`[name="quantity_${id}"]`);
   const weightCell = tr.querySelector(`#weight-cell-${id}`);
   qtyInput.addEventListener('input', updateTotalWeight);
-  weightCell.addEventListener('change', updateTotalWeight);
-  weightCell.addEventListener('input', updateTotalWeight);
+
+  // أي تعديل يدوي من المستخدم على الوزن يُثبَّت ولا تغيّره الكتابة اللاحقة في اسم الصنف
+  const markManual = function(e) {
+    if (e.isTrusted) {
+      weightCell.dataset.manual = '1';
+      weightCell.dataset.auto = '';
+    }
+    updateTotalWeight();
+  };
+  weightCell.addEventListener('change', markManual);
+  weightCell.addEventListener('input', markManual);
+
   productInput.addEventListener('input', function() {
     const val = this.value.trim();
     if (val === '') {
-      weightCell.innerHTML = getDefaultWeightSelect(id);
+      weightCell.dataset.manual = '';
+      weightCell.dataset.auto = '';
+      setWeightSelect(weightCell, id, '');
       updateTotalWeight();
       return;
     }
     if (isDuplicate(val, this)) {
       alert('هذا الصنف مضاف مسبقاً!');
       this.value = '';
-      weightCell.innerHTML = getDefaultWeightSelect(id);
+      weightCell.dataset.manual = '';
+      weightCell.dataset.auto = '';
+      setWeightSelect(weightCell, id, '');
       updateTotalWeight();
       return;
     }
-    const expectedWeight = productWeights[val];
-    if (expectedWeight) {
-      weightCell.innerHTML = getDefaultWeightSelect(id, expectedWeight);
-    } else {
-      weightCell.innerHTML = `<input type="text" name="weight_${id}" placeholder="اكتب الوزن (مثال: 400 غرام)" required>`;
-    }
+    applyWeightForProduct(id, weightCell, val);
     updateTotalWeight();
   });
 }
+
 function clearAllItems() {
   if (confirm('هل أنت متأكد من مسح كل الأصناف؟')) {
     document.getElementById('itemsBody').innerHTML = '';
@@ -914,6 +1035,7 @@ function clearAllItems() {
     updateTotalWeight();
   }
 }
+
 function getOrderSummaryForDisplay() {
   const rows = document.querySelectorAll('#itemsBody tr');
   let summary = `عدد الأصناف: ${rows.length}\n───────────────\n\n`;
@@ -938,6 +1060,7 @@ function getOrderSummaryForDisplay() {
   summary += `الوزن الإجمالي (مع هامش التغليف 3%): ${totalWithMargin.toFixed(2)} كغ\n`;
   return summary.trim();
 }
+
 function buildWhatsAppMessage() {
   const today = new Date();
   const weekdays = ['الأحد', 'الإثنين', 'الثلاثاء', 'الأربعاء', 'الخميس', 'الجمعة', 'السبت'];
@@ -980,6 +1103,7 @@ function buildWhatsAppMessage() {
   msg += `إجمالي الأصناف: ${idx - 1}\nشكراً لكم – بانتظار التأكيد والتوصيل 🛒`;
   return msg;
 }
+
 function reindexItems() {
   const rows = Array.from(document.querySelectorAll('#itemsBody tr'));
   const validRows = [];
@@ -1006,20 +1130,23 @@ function reindexItems() {
     prodInput.value = item.product;
     qtyInput.value = item.quantity;
     if (item.weight) {
-      weightCell.innerHTML = getDefaultWeightSelect(id, item.weight);
+      setWeightSelect(weightCell, id, item.weight);
+      weightCell.dataset.auto = '1';
     } else {
-      weightCell.innerHTML = `<input type="text" name="weight_${id}" placeholder="اكتب الوزن" required>`;
+      setWeightText(weightCell, id);
     }
   });
   updateTotalWeight();
   return validRows.length;
 }
+
 document.getElementById('toggleImportBtn').addEventListener('click', function() {
   const section = document.getElementById('importSection');
   const isHidden = section.style.display === 'none' || section.style.display === '';
   section.style.display = isHidden ? 'block' : 'none';
   this.textContent = isHidden ? '▲ إخفاء استيراد الواتساب' : '📥 استيراد طلب من واتساب';
 });
+
 document.getElementById('parseBtn').addEventListener('click', function() {
   const text = document.getElementById('whatsappText').value.trim();
   if (!text) {
@@ -1029,10 +1156,12 @@ document.getElementById('parseBtn').addEventListener('click', function() {
   const results = parseWhatsAppText(text);
   fillFromParsed(results);
 });
+
 addRow();
 updateTotalWeight();
 // تعبئة معرّف الجهاز عند التحميل
 document.getElementById('deviceIdField').value = getDeviceId();
+
 document.getElementById('orderForm').addEventListener('submit', e => {
   e.preventDefault();
   if (!e.target.governorate.value.trim() || !e.target.customerName.value.trim()) {
@@ -1049,6 +1178,7 @@ document.getElementById('orderForm').addEventListener('submit', e => {
   document.getElementById('reviewText').textContent = getOrderSummaryForDisplay();
   document.getElementById('reviewModal').style.display = 'flex';
 });
+
 document.getElementById('confirmAndSend').onclick = function() {
   document.getElementById('reviewModal').style.display = 'none';
   reindexItems();
@@ -1081,6 +1211,7 @@ document.getElementById('confirmAndSend').onclick = function() {
     document.getElementById('deviceIdField').value = getDeviceId();
   });
 };
+
 document.getElementById('cancelReview').onclick = function() {
   document.getElementById('reviewModal').style.display = 'none';
 };
